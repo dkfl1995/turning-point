@@ -68,6 +68,7 @@ test("plays a full story, resumes it, and shares it", async ({ page, browser }) 
 
   await strangerPage.goto(`/s/${id}`);
   await expect(strangerPage.getByText("A shared story")).toBeVisible();
+  await expect(strangerPage.getByText(/written by AI from their decisions/)).toBeVisible();
   await expect(strangerPage.getByText("Expand into Asia", { exact: true })).toBeVisible();
   await expect(strangerPage.getByLabel(/What do you do\?/)).toHaveCount(0);
 
@@ -122,4 +123,19 @@ test("API rejects bad input with a clean error envelope", async ({ request }) =>
 
   const missing = await request.get("/api/sessions/00000000-0000-4000-8000-000000000000");
   expect(missing.status()).toBe(404);
+});
+
+test("sends security headers, and keeps shared stories out of search results", async ({ request }) => {
+  const home = await request.get("/");
+  const csp = home.headers()["content-security-policy"] ?? "";
+  expect(csp).toContain("frame-ancestors 'none'");
+  expect(csp).toContain("object-src 'none'");
+  expect(csp).not.toContain("unsafe-eval"); // production build
+  expect(home.headers()["x-frame-options"]).toBe("DENY");
+  expect(home.headers()["x-content-type-options"]).toBe("nosniff");
+  expect(home.headers()["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+  expect(home.headers()["x-robots-tag"]).toBeUndefined();
+
+  const shared = await request.get("/s/00000000-0000-4000-8000-000000000000");
+  expect(shared.headers()["x-robots-tag"]).toBe("noindex, nofollow");
 });

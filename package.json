@@ -10,7 +10,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "db:local": "docker run --rm -d --name turning-point-ddb -p 8000:8000 amazon/dynamodb-local:latest",
+    "db:local": "docker run --rm -d --name turning-point-ddb -p 8000:8000 amazon/dynamodb-local:3.3.2@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86",
     "db:create": "node --import tsx scripts/create-table.ts",
     "test:e2e": "playwright test"
   },

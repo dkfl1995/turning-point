@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { io } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -8,6 +9,9 @@ import { isAppError } from "@/domain/errors";
 import { SessionIdParam } from "@/domain/inputs";
 import { chosenTurningPoint, toDTO } from "@/domain/types";
 import { services } from "@/server/container";
+
+// Player-steered AI text: never indexed (also sent as X-Robots-Tag, see next.config.ts).
+export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 /** Public, read-only view of a story its owner chose to share. */
 async function SharedStory({ params }: { params: Promise<{ id: string }> }) {
@@ -28,6 +32,10 @@ async function SharedStory({ params }: { params: Promise<{ id: string }> }) {
       <div className="space-y-3">
         <Kicker className="text-faint">A shared story</Kicker>
         <StoryHeader session={dto} moment={chosenTurningPoint(session)} />
+        <p className="text-sm text-faint">
+          A player&apos;s game, written by AI from their decisions. After the opening scene it&apos;s fiction, not
+          real history, and it doesn&apos;t speak for {dto.leader.company || "the company"} or Turning Point.
+        </p>
       </div>
       {dto.rounds
         .filter((r) => r.outcome)

@@ -7,7 +7,8 @@
  * CI runs it with a dynamodb-local service container.
  */
 import { CreateTableCommand, DeleteTableCommand } from "@aws-sdk/client-dynamodb";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { MockStoryEngine } from "@/ai/mock";
 import { createDocumentClient, DynamoRateLimiter, DynamoSessionRepository } from "@/db/dynamo";
 import { tableDefinition } from "@/db/table";
 import { AppError } from "@/domain/errors";
@@ -53,6 +54,25 @@ describe.skipIf(!endpoint)("DynamoDB repository (integration)", () => {
     await expect(repo.save({ ...s, shared: true }, s.version)).rejects.toSatisfy(
       (e) => e instanceof AppError && e.code === "CONFLICT",
     );
+  });
+
+  it("lets only one of two simultaneous submits call the AI (lease via conditional write)", async () => {
+    const engine = new MockStoryEngine();
+    const { game } = makeGame({ repo, limiter, engine });
+    const s = await game.createSession(OWNER, "Mary Barra");
+    await game.chooseMoment(s.id, OWNER, "tp1");
+    const advance = vi.spyOn(engine, "advance");
+
+    const results = await Promise.allSettled([
+      game.decide(s.id, OWNER, 0, "Recall every car"),
+      game.decide(s.id, OWNER, 0, "Recall every car"),
+    ]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(advance).toHaveBeenCalledTimes(1);
+
+    const stored = await repo.get(s.id);
+    expect(stored?.rounds).toHaveLength(2);
+    expect(stored?.busyUntil).toBeUndefined();
   });
 
   it("lists by owner through GSI1, newest first, with only summary attributes", async () => {

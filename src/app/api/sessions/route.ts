@@ -1,7 +1,8 @@
 import { CreateSessionInput } from "@/domain/inputs";
 import { toDTO } from "@/domain/types";
+import { clientKey } from "@/server/client-key";
 import { services } from "@/server/container";
-import { clientKey, currentOwnerId, ensureOwnerId, handle, json, parseBody } from "@/server/http";
+import { currentOwnerId, ensureOwnerId, handle, json, parseBody } from "@/server/http";
 
 export const maxDuration = 60;
 
@@ -19,7 +20,8 @@ export async function POST(req: Request) {
   return handle("POST /api/sessions", async () => {
     const { leaderName } = await parseBody(req, CreateSessionInput);
     const ownerId = await ensureOwnerId();
-    const session = await services().game.createSession(ownerId, leaderName, clientKey(req));
+    const { game, ipKeySecret } = services();
+    const session = await game.createSession(ownerId, leaderName, clientKey(req, ipKeySecret));
     return json({ session: toDTO(session) }, 201);
   });
 }
