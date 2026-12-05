@@ -77,6 +77,7 @@ function fromItem(item: Record<string, unknown>): Session {
     realityCheck: s.realityCheck,
     shared: s.shared,
     version: s.version,
+    busyUntil: s.busyUntil,
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
   };

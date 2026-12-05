@@ -30,6 +30,9 @@ const EnvSchema = z.object({
   DDB_ACCESS_KEY_ID: optional(z.string()),
   DDB_SECRET_ACCESS_KEY: optional(z.string()),
 
+  // Optional HMAC key for the per-IP rate-limit key (see client-key.ts).
+  RATE_LIMIT_SECRET: optional(z.string().min(16, "use at least 16 characters")),
+
   MAX_ROUNDS: optional(z.coerce.number().int().min(1).max(8)).transform((v) => v ?? 3),
   USER_AI_CALLS_PER_HOUR: optional(z.coerce.number().int().positive()).transform((v) => v ?? 40),
   IP_AI_CALLS_PER_HOUR: optional(z.coerce.number().int().positive()).transform((v) => v ?? 120),

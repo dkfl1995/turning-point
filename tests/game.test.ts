@@ -39,7 +39,7 @@ describe("GameService: happy path", () => {
     expect(done.rounds).toHaveLength(3);
     expect(done.rounds.every((r) => r.decision && r.outcome)).toBe(true);
     expect(done.realityCheck?.alignmentScore).toBe(64);
-    expect(done.version).toBe(5);
+    expect(done.version).toBe(9); // each AI step: claim + result
 
     // Persisted, not just returned.
     const reloaded = await game.getOwned(created.id, OWNER);
@@ -133,7 +133,10 @@ describe("GameService: invariants and failure modes", () => {
     vi.spyOn(engine, "advance").mockRejectedValueOnce(new AppError("AI_UNAVAILABLE", "down"));
 
     await expectCode(game.decide(s.id, OWNER, 0, "Invest"), "AI_UNAVAILABLE");
-    expect(await game.getOwned(s.id, OWNER)).toEqual(chosen);
+    // Same story (only the lock version moved), and the AI-step lease is released.
+    const after = await game.getOwned(s.id, OWNER);
+    expect(after.busyUntil).toBeUndefined();
+    expect({ ...after, version: chosen.version }).toEqual(chosen);
 
     // and the same round can simply be retried
     const retried = await game.decide(s.id, OWNER, 0, "Invest");
@@ -163,6 +166,69 @@ describe("GameService: invariants and failure modes", () => {
     await game.chooseMoment(s.id, OWNER, "tp1");
     const done = await game.decide(s.id, OWNER, 0, "Invest");
     expect(done.realityCheck?.alignmentScore).toBe(100);
+  });
+});
+
+describe("GameService: duplicate submits", () => {
+  it("runs one AI call when the same decision is submitted twice at once", async () => {
+    const engine = new MockStoryEngine();
+    const { game } = makeGame({ engine });
+    const s = await game.createSession(OWNER, "Tim Cook");
+    await game.chooseMoment(s.id, OWNER, "tp1");
+    const advance = vi.spyOn(engine, "advance");
+
+    const results = await Promise.allSettled([
+      game.decide(s.id, OWNER, 0, "Invest"),
+      game.decide(s.id, OWNER, 0, "Invest"),
+    ]);
+
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const failed = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(failed.reason).toSatisfy((e) => e instanceof AppError && e.code === "CONFLICT");
+    expect(advance).toHaveBeenCalledTimes(1);
+    expect((await game.getOwned(s.id, OWNER)).rounds).toHaveLength(2);
+  });
+
+  it("runs one AI call when the same moment is picked twice at once", async () => {
+    const engine = new MockStoryEngine();
+    const { game } = makeGame({ engine });
+    const s = await game.createSession(OWNER, "Tim Cook");
+    const open = vi.spyOn(engine, "openScenario");
+
+    await Promise.allSettled([game.chooseMoment(s.id, OWNER, "tp1"), game.chooseMoment(s.id, OWNER, "tp1")]);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a step while another one holds the lease, without spending AI budget", async () => {
+    const engine = new MockStoryEngine();
+    const { game, repo } = makeGame({ engine, config: { userAiCallsPerHour: 3 } });
+    const s = await game.createSession(OWNER, "Tim Cook");
+    const chosen = await game.chooseMoment(s.id, OWNER, "tp1");
+    await repo.save({ ...chosen, busyUntil: "2999-01-01T00:00:00.000Z", version: chosen.version + 1 }, chosen.version);
+    const advance = vi.spyOn(engine, "advance");
+
+    await expectCode(game.decide(s.id, OWNER, 0, "Invest"), "CONFLICT");
+    expect(advance).not.toHaveBeenCalled();
+  });
+
+  it("lets the step run again once a stale lease (function died mid-step) has expired", async () => {
+    const { game, repo } = makeGame();
+    const s = await game.createSession(OWNER, "Tim Cook");
+    const chosen = await game.chooseMoment(s.id, OWNER, "tp1");
+    await repo.save({ ...chosen, busyUntil: "2000-01-01T00:00:00.000Z", version: chosen.version + 1 }, chosen.version);
+
+    const played = await game.decide(s.id, OWNER, 0, "Invest");
+    expect(played.rounds).toHaveLength(2);
+    expect(played.busyUntil).toBeUndefined();
+  });
+
+  it("releases the lease when the AI budget is spent", async () => {
+    const { game } = makeGame({ config: { userAiCallsPerHour: 2 } });
+    const s = await game.createSession(OWNER, "Tim Cook");
+    await game.chooseMoment(s.id, OWNER, "tp1");
+
+    await expectCode(game.decide(s.id, OWNER, 0, "Invest"), "RATE_LIMITED");
+    expect((await game.getOwned(s.id, OWNER)).busyUntil).toBeUndefined();
   });
 });
 
@@ -248,6 +314,7 @@ describe("sharing", () => {
     const dto = toDTO(s) as Record<string, unknown>;
     expect(dto.ownerId).toBeUndefined();
     expect(dto.version).toBeUndefined();
+    expect(dto).not.toHaveProperty("busyUntil");
     expect(JSON.stringify(dto)).not.toContain(OWNER);
   });
 });

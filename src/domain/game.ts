@@ -1,7 +1,17 @@
 import type { StoryEngine } from "@/ai/engine";
 import type { RateLimiter, SessionRepository } from "@/db/repo";
 import { AppError } from "./errors";
-import { chosenTurningPoint, type Round, type Session, type SessionSummary } from "./types";
+import { chosenTurningPoint, type Round, type Scenario, type Session, type SessionSummary } from "./types";
+
+/** How long a claimed AI step blocks duplicates: longer than the 60 s function limit. */
+const AI_LEASE_MS = 90_000;
+
+/** The story without its AI-step lease. */
+function withoutLease(session: Session): Session {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { busyUntil, ...rest } = session;
+  return rest;
+}
 
 export interface GameConfig {
   maxRounds: number;
@@ -57,6 +67,34 @@ export class GameService {
     }
     if (!(await limiter.consume("GLOBAL", this.cfg.globalAiCallsPerDay, 86_400))) {
       throw new AppError("RATE_LIMITED", "Turning Point has used today's free AI budget. Please come back tomorrow.");
+    }
+  }
+
+  /**
+   * Claims the story for one AI step (a conditional write), so a double click
+   * or a scripted burst gets a 409 instead of a second, paid AI call. Runs
+   * before the budget is spent: the duplicate costs nothing.
+   */
+  private async claim(session: Session): Promise<Session> {
+    const now = this.now().getTime();
+    if (session.busyUntil && Date.parse(session.busyUntil) > now) {
+      throw new AppError("CONFLICT", "Still working on your last move. Give it a few seconds, then reload.");
+    }
+    const claimed: Session = {
+      ...session,
+      busyUntil: new Date(now + AI_LEASE_MS).toISOString(),
+      version: session.version + 1,
+    };
+    await this.deps.repo.save(claimed, session.version); // a concurrent claim loses here with CONFLICT
+    return claimed;
+  }
+
+  /** Best effort after a failed AI step; if this write fails too, the lease simply expires. */
+  private async release(claimed: Session): Promise<void> {
+    try {
+      await this.deps.repo.save({ ...withoutLease(claimed), version: claimed.version + 1 }, claimed.version);
+    } catch {
+      // ignored on purpose
     }
   }
 
@@ -118,22 +156,29 @@ export class GameService {
     const turningPoint = session.turningPoints.find((tp) => tp.id === turningPointId);
     if (!turningPoint) throw new AppError("VALIDATION", "Pick one of the suggested moments.");
 
-    await this.spendAiBudget(ownerId, clientKey);
-    const scenario = await this.deps.engine.openScenario({
-      leader: session.leader,
-      turningPoint,
-      maxRounds: session.maxRounds,
-    });
+    const claimed = await this.claim(session);
+    let scenario: Scenario;
+    try {
+      await this.spendAiBudget(ownerId, clientKey);
+      scenario = await this.deps.engine.openScenario({
+        leader: session.leader,
+        turningPoint,
+        maxRounds: session.maxRounds,
+      });
+    } catch (e) {
+      await this.release(claimed);
+      throw e;
+    }
 
     const next: Session = {
-      ...session,
+      ...withoutLease(claimed),
       chosenTurningPointId: turningPoint.id,
       rounds: [{ index: 0, scenario }],
       status: "deciding",
-      version: session.version + 1,
+      version: claimed.version + 1,
       updatedAt: this.now().toISOString(),
     };
-    await this.deps.repo.save(next, session.version);
+    await this.deps.repo.save(next, claimed.version);
     return next;
   }
 
@@ -160,7 +205,7 @@ export class GameService {
     const turningPoint = chosenTurningPoint(session);
     if (!turningPoint) throw new AppError("INTERNAL", "Story is missing its turning point.");
 
-    await this.spendAiBudget(ownerId, clientKey);
+    const claimed = await this.claim(session);
     const ctx = {
       leader: session.leader,
       turningPoint,
@@ -171,34 +216,37 @@ export class GameService {
     const ts = this.now().toISOString();
     const isFinal = session.rounds.length >= session.maxRounds;
     const past = session.rounds.slice(0, -1);
+    const base: Session = { ...withoutLease(claimed), version: claimed.version + 1, updatedAt: ts };
     let next: Session;
 
-    if (isFinal) {
-      const { outcome, realityCheck } = await this.deps.engine.conclude(ctx);
-      const played: Round = { ...current, decision, outcome, decidedAt: ts };
-      next = {
-        ...session,
-        rounds: [...past, played],
-        status: "finished",
-        realityCheck: {
-          ...realityCheck,
-          alignmentScore: Math.round(Math.min(100, Math.max(0, realityCheck.alignmentScore))),
-        },
-        version: session.version + 1,
-        updatedAt: ts,
-      };
-    } else {
-      const { outcome, nextScenario } = await this.deps.engine.advance(ctx);
-      const played: Round = { ...current, decision, outcome, decidedAt: ts };
-      next = {
-        ...session,
-        rounds: [...past, played, { index: current.index + 1, scenario: nextScenario }],
-        version: session.version + 1,
-        updatedAt: ts,
-      };
+    try {
+      await this.spendAiBudget(ownerId, clientKey);
+      if (isFinal) {
+        const { outcome, realityCheck } = await this.deps.engine.conclude(ctx);
+        const played: Round = { ...current, decision, outcome, decidedAt: ts };
+        next = {
+          ...base,
+          rounds: [...past, played],
+          status: "finished",
+          realityCheck: {
+            ...realityCheck,
+            alignmentScore: Math.round(Math.min(100, Math.max(0, realityCheck.alignmentScore))),
+          },
+        };
+      } else {
+        const { outcome, nextScenario } = await this.deps.engine.advance(ctx);
+        const played: Round = { ...current, decision, outcome, decidedAt: ts };
+        next = {
+          ...base,
+          rounds: [...past, played, { index: current.index + 1, scenario: nextScenario }],
+        };
+      }
+    } catch (e) {
+      await this.release(claimed);
+      throw e;
     }
 
-    await this.deps.repo.save(next, session.version);
+    await this.deps.repo.save(next, claimed.version);
     return next;
   }
 

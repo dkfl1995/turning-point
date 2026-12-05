@@ -1,5 +1,4 @@
 import "server-only";
-import { createHash } from "node:crypto";
 import { cookies } from "next/headers";
 import type { z } from "zod";
 import { AppError, isAppError } from "@/domain/errors";
@@ -38,18 +37,6 @@ export async function ensureOwnerId(): Promise<string> {
 
 export function json(data: unknown, status = 200): Response {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
-}
-
-/**
- * Opaque per-network key for rate limiting. Vercel sets x-real-ip and
- * overwrites x-forwarded-for, so clients can't spoof it there. Hashed so raw
- * IP addresses are never stored.
- */
-export function clientKey(req: Request): string | undefined {
-  const ip =
-    req.headers.get("x-real-ip")?.trim() || req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  if (!ip) return undefined;
-  return createHash("sha256").update(`turning-point:${ip}`).digest("base64url").slice(0, 22);
 }
 
 /**

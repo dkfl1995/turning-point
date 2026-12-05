@@ -78,6 +78,12 @@ export interface Session {
   shared: boolean;
   /** Optimistic-locking counter; incremented on every write. */
   version: number;
+  /**
+   * Set (ISO time) while an AI step runs for this story, so a duplicate submit
+   * gets a 409 instead of starting a second, paid AI call. Expires on its own
+   * if the function dies mid-step.
+   */
+  busyUntil?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -115,11 +121,11 @@ export function toSummary(session: Session): SessionSummary {
   };
 }
 
-/** Public shape sent to browsers: never leaks ownerId or the lock version. */
-export type SessionDTO = Omit<Session, "ownerId" | "version">;
+/** Public shape sent to browsers: never leaks ownerId or the lock version/lease. */
+export type SessionDTO = Omit<Session, "ownerId" | "version" | "busyUntil">;
 
 export function toDTO(session: Session): SessionDTO {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { ownerId, version, ...rest } = session;
+  const { ownerId, version, busyUntil, ...rest } = session;
   return rest;
 }

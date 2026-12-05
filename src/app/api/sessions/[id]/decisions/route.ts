@@ -1,8 +1,9 @@
 import { AppError } from "@/domain/errors";
 import { DecisionInput } from "@/domain/inputs";
 import { toDTO } from "@/domain/types";
+import { clientKey } from "@/server/client-key";
 import { services } from "@/server/container";
-import { clientKey, currentOwnerId, handle, json, parseBody, parseSessionId } from "@/server/http";
+import { currentOwnerId, handle, json, parseBody, parseSessionId } from "@/server/http";
 
 export const maxDuration = 60;
 
@@ -13,7 +14,8 @@ export async function POST(req: Request, ctx: RouteContext<"/api/sessions/[id]/d
     const { roundIndex, decision } = await parseBody(req, DecisionInput);
     const ownerId = await currentOwnerId();
     if (!ownerId) throw new AppError("NOT_FOUND", "Story not found.");
-    const session = await services().game.decide(id, ownerId, roundIndex, decision, clientKey(req));
+    const { game, ipKeySecret } = services();
+    const session = await game.decide(id, ownerId, roundIndex, decision, clientKey(req, ipKeySecret));
     return json({ session: toDTO(session) });
   });
 }

@@ -6,12 +6,15 @@ import { createDocumentClient, DynamoRateLimiter, DynamoSessionRepository } from
 import { InMemoryRateLimiter, InMemorySessionRepository } from "@/db/memory";
 import type { RateLimiter, SessionRepository } from "@/db/repo";
 import { GameService } from "@/domain/game";
+import { deriveIpKeySecret } from "./client-key";
 import { loadEnv } from "./env";
 import { log } from "./log";
 
 export interface Services {
   game: GameService;
   info: { ai: string; models?: string[]; db: string };
+  /** HMAC key for per-IP rate-limit keys. Server-only: never put it in `info`. */
+  ipKeySecret: string;
 }
 
 function build(): Services {
@@ -65,6 +68,7 @@ function build(): Services {
       },
     }),
     info,
+    ipKeySecret: deriveIpKeySecret(env.RATE_LIMIT_SECRET, env.GEMINI_API_KEY),
   };
 }
 
