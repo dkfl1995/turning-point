@@ -2,7 +2,8 @@
 
 **What would _you_ have done?** Step into the shoes of a famous business leader at the moment that defined their career, make the call in your own words, and watch an AI narrator bend history around your decisions.
 
-- **Live demo:** _TODO: Vercel URL_
+- **Live demo:** https://turning-point-liart.vercel.app (Vercel, functions in us-east-1; DynamoDB on the AWS free tier)
+- **Repo:** https://github.com/dkfl1995/turning-point
 - **Stack:** Next.js 16 (App Router, Route Handlers) · React 19 · Tailwind 4 · DynamoDB · Gemini · Vitest · Playwright · GitHub Actions
 
 ## The flow
